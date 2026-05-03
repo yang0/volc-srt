@@ -1,7 +1,5 @@
 node_modules/
 *.tgz
 __pycache__/
-test/*.srt
-test/*.vtt
-test/*.txt
+test/
 .npmrc
