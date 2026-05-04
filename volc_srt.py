@@ -195,13 +195,110 @@ def parse_utterances(response_data: dict) -> tuple:
     return utterances, has_speaker_info
 
 
-def generate_srt(utterances: list, has_speaker_info: bool = False) -> str:
+def split_long_utterance(utterance: dict, max_chars: int = 42) -> list:
+    """将长句子按标点边界智能拆分为更短的片段
+
+    Args:
+        utterance: 单个utterance字典，包含text, start_time, end_time等
+        max_chars: 每段最大字符数（默认42，符合SRT最佳实践）
+
+    Returns:
+        拆分后的utterance列表，保持原有结构
+    """
+    text = utterance.get("text", "").strip()
+    if len(text) <= max_chars:
+        return [utterance]
+
+    start_time = utterance.get("start_time", 0)
+    end_time = utterance.get("end_time", 0)
+    duration = end_time - start_time
+    if duration <= 0:
+        duration = 1  # 避免除零
+
+    speaker_id = utterance.get("speaker_id", "")
+    total_chars = len(text)
+
+    import re
+
+    # 按优先级定义拆分模式：句号/问号/感叹号 > 逗号/顿号 > 空格 > 硬截断
+    def find_best_split(text: str, start: int, max_len: int) -> int:
+        """从start开始，找不超过max_len的最佳拆分位置"""
+        if start + max_len >= len(text):
+            return len(text)
+        
+        search_end = min(start + max_len, len(text))
+        segment = text[start:search_end]
+        
+        # 优先在标点处拆分（从后往前找最近的标点）
+        for pattern in [r'[。！？；]', r'[，、]', r'\s+']:
+            matches = list(re.finditer(pattern, segment))
+            if matches:
+                # 返回最后一个匹配的结束位置（相对于segment的偏移）
+                return start + matches[-1].end()
+        
+        # 没有合适的标点，硬截断在max_len处
+        return start + max_len
+
+    # 生成片段
+    result = []
+    pos = 0
+
+    while pos < total_chars:
+        split_pos = find_best_split(text, pos, max_chars)
+        if split_pos <= pos:
+            split_pos = min(pos + max_chars, total_chars)
+        
+        segment_text = text[pos:split_pos].strip()
+        if not segment_text:
+            pos = split_pos
+            continue
+
+        seg_start = start_time + int((pos / total_chars) * duration)
+        seg_end = start_time + int((split_pos / total_chars) * duration) if split_pos < total_chars else end_time
+
+        seg = {
+            "text": segment_text,
+            "start_time": seg_start,
+            "end_time": seg_end,
+        }
+        if speaker_id:
+            seg["speaker_id"] = speaker_id
+        result.append(seg)
+        pos = split_pos
+
+    return result if result else [utterance]
+
+
+def split_all_long_utterances(utterances: list, max_chars: int = 42) -> list:
+    """对所有utterances进行智能断句
+
+    Args:
+        utterances: utterance列表
+        max_chars: 每段最大字符数
+
+    Returns:
+        拆分后的utterance列表
+    """
+    result = []
+    for u in utterances:
+        result.extend(split_long_utterance(u, max_chars))
+    return result
+
+
+def generate_srt(utterances: list, has_speaker_info: bool = False, max_chars: int = None) -> str:
     """生成SRT格式字幕
     
     Args:
         utterances: 句子列表
         has_speaker_info: 是否包含说话人信息
+        max_chars: 每行最大字符数（默认42，SRT最佳实践）。超过此长度会自动断句
     """
+    if max_chars is None:
+        max_chars = 42  # SRT 最佳实践：每行不超过 42 个字符
+    
+    # 先对长句进行智能拆分
+    utterances = split_all_long_utterances(utterances, max_chars)
+    
     lines = []
     for i, utterance in enumerate(utterances, 1):
         text = utterance.get("text", "").strip()
@@ -226,14 +323,21 @@ def generate_srt(utterances: list, has_speaker_info: bool = False) -> str:
     return "\n".join(lines)
 
 
-def generate_vtt(utterances: list, title: str = "", has_speaker_info: bool = False) -> str:
+def generate_vtt(utterances: list, title: str = "", has_speaker_info: bool = False, max_chars: int = None) -> str:
     """生成VTT（WebVTT）格式字幕
     
     Args:
         utterances: 句子列表
         title: 字幕标题
         has_speaker_info: 是否包含说话人信息
+        max_chars: 每行最大字符数（默认42，SRT最佳实践）。超过此长度会自动断句
     """
+    if max_chars is None:
+        max_chars = 42
+    
+    # 先对长句进行智能拆分
+    utterances = split_all_long_utterances(utterances, max_chars)
+    
     lines = ["WEBVTT"]
     
     if title:
@@ -294,6 +398,7 @@ def process_audio(
     format_type: str = "srt",
     api_url: str = DEFAULT_API_URL,
     resource_id: str = DEFAULT_RESOURCE_ID,
+    max_chars: int = None,
     **api_params
 ) -> str:
     """处理音频文件并生成字幕"""
@@ -331,9 +436,9 @@ def process_audio(
         print(f"       音频时长: {duration_ms / 1000:.1f} 秒")
     
     if format_type == "srt":
-        subtitle_content = generate_srt(utterances, has_speaker_info)
+        subtitle_content = generate_srt(utterances, has_speaker_info, max_chars=max_chars)
     elif format_type == "vtt":
-        subtitle_content = generate_vtt(utterances, title=audio_file.stem, has_speaker_info=has_speaker_info)
+        subtitle_content = generate_vtt(utterances, title=audio_file.stem, has_speaker_info=has_speaker_info, max_chars=max_chars)
     elif format_type == "txt":
         subtitle_content = generate_text(utterances)
     else:
@@ -367,6 +472,9 @@ def main():
 
   # 禁用ITN（保留数字原文）
   volc-srt audio.mp3 --no-itn
+
+  # 限制每行字幕最大字符数（默认42，建议28-50）
+  volc-srt audio.mp3 --max-chars 35
 
 环境变量:
   VOLC_API_KEY    火山引擎语音识别API Key（优先级低于命令行参数）
@@ -440,6 +548,13 @@ def main():
     )
     
     parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=42,
+        help="每行字幕最大字符数（默认: 42，建议范围: 28-50）"
+    )
+    
+    parser.add_argument(
         "--verbose", "-v",
         action="store_true",
         help="显示详细信息"
@@ -470,6 +585,7 @@ def main():
             format_type=args.format,
             api_url=args.api_url,
             resource_id=args.resource_id,
+            max_chars=args.max_chars,
             **api_params
         )
         
