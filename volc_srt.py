@@ -195,7 +195,7 @@ def parse_utterances(response_data: dict) -> tuple:
     return utterances, has_speaker_info
 
 
-def split_long_utterance(utterance: dict, max_chars: int = 42) -> list:
+def split_long_utterance(utterance: dict, max_chars: int = 20) -> list:
     """将长句子按标点边界智能拆分为更短的片段
 
     Args:
@@ -269,7 +269,7 @@ def split_long_utterance(utterance: dict, max_chars: int = 42) -> list:
     return result if result else [utterance]
 
 
-def split_all_long_utterances(utterances: list, max_chars: int = 42) -> list:
+def split_all_long_utterances(utterances: list, max_chars: int = 20) -> list:
     """对所有utterances进行智能断句
 
     Args:
@@ -291,10 +291,10 @@ def generate_srt(utterances: list, has_speaker_info: bool = False, max_chars: in
     Args:
         utterances: 句子列表
         has_speaker_info: 是否包含说话人信息
-        max_chars: 每行最大字符数（默认42，SRT最佳实践）。超过此长度会自动断句
+        max_chars: 每行最大字符数（默认20，适合中文场景）。超过此长度会自动断句
     """
     if max_chars is None:
-        max_chars = 42  # SRT 最佳实践：每行不超过 42 个字符
+        max_chars = 20  # 中文场景最佳实践：每行不超过 20 个字符
     
     # 先对长句进行智能拆分
     utterances = split_all_long_utterances(utterances, max_chars)
@@ -330,10 +330,10 @@ def generate_vtt(utterances: list, title: str = "", has_speaker_info: bool = Fal
         utterances: 句子列表
         title: 字幕标题
         has_speaker_info: 是否包含说话人信息
-        max_chars: 每行最大字符数（默认42，SRT最佳实践）。超过此长度会自动断句
+        max_chars: 每行最大字符数（默认20，适合中文场景）。超过此长度会自动断句
     """
     if max_chars is None:
-        max_chars = 42
+        max_chars = 20  # 中文场景最佳实践：每行不超过 20 个字符
     
     # 先对长句进行智能拆分
     utterances = split_all_long_utterances(utterances, max_chars)
@@ -473,7 +473,7 @@ def main():
   # 禁用ITN（保留数字原文）
   volc-srt audio.mp3 --no-itn
 
-  # 限制每行字幕最大字符数（默认42，建议28-50）
+  # 限制每行字幕最大字符数（默认20，适合中文场景）
   volc-srt audio.mp3 --max-chars 35
 
 环境变量:
@@ -537,7 +537,14 @@ def main():
     parser.add_argument(
         "--speaker",
         action="store_true",
-        help="启用说话人分离（10人以内效果较好）"
+        default=True,
+        help="启用说话人分离（默认开启，10人以内效果较好）"
+    )
+    parser.add_argument(
+        "--no-speaker",
+        action="store_false",
+        dest="speaker",
+        help="禁用说话人分离"
     )
     
     parser.add_argument(
@@ -550,8 +557,8 @@ def main():
     parser.add_argument(
         "--max-chars",
         type=int,
-        default=42,
-        help="每行字幕最大字符数（默认: 42，建议范围: 28-50）"
+        default=20,
+        help="每行字幕最大字符数（默认: 20，适合中文场景，建议范围: 15-35）"
     )
     
     parser.add_argument(
